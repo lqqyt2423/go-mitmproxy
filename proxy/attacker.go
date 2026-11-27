@@ -524,6 +524,14 @@ func (a *attacker) attack(res http.ResponseWriter, req *http.Request) {
 	f.ConnContext = req.Context().Value(connContextKey).(*ConnContext)
 	defer f.finish()
 
+	f.ConnContext.beginRequest()
+	defer func() {
+		f.ConnContext.endRequest()
+		if f.Stream && f.ConnContext.upstreamClosedDuringRequest() {
+			f.ConnContext.ClientConn.Conn.Close()
+		}
+	}()
+
 	f.ConnContext.FlowCount.Add(1)
 
 	rawReqUrlHost := f.Request.URL.Host
@@ -621,20 +629,20 @@ func (a *attacker) attack(res http.ResponseWriter, req *http.Request) {
 		for _, addon := range proxy.Addons {
 			addon.RequestError(f, err)
 		}
+		if f.ConnContext.closeClientAfterResponse(true) {
+			res.Header().Set("Connection", "close")
+		}
 		res.WriteHeader(502)
 		return
 	}
 
-	if proxyRes.Close {
-		f.ConnContext.closeAfterResponse = true
-	}
-
+	willClose := f.ConnContext.closeClientAfterResponse(proxyRes.Close)
 	defer proxyRes.Body.Close()
 
 	f.Response = &Response{
 		StatusCode: proxyRes.StatusCode,
 		Header:     proxyRes.Header,
-		close:      proxyRes.Close,
+		close:      willClose,
 	}
 
 	// trigger addon event Responseheaders
@@ -668,6 +676,9 @@ func (a *attacker) attack(res http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			for _, addon := range proxy.Addons {
 				addon.RequestError(f, err)
+			}
+			if f.ConnContext.closeClientAfterResponse(true) {
+				res.Header().Set("Connection", "close")
 			}
 			res.WriteHeader(502)
 			return

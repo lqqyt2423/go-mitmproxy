@@ -125,7 +125,7 @@ func (c *wrapServerConn) Close() error {
 		c.connCtx.ClientConn.Conn.(*wrapClientConn).Conn.(*net.TCPConn).CloseRead()
 	} else {
 		// if keep-alive connection close
-		if !c.connCtx.closeAfterResponse {
+		if c.connCtx.serverConnClosed() {
 			c.connCtx.ClientConn.Conn.Close()
 		}
 	}
