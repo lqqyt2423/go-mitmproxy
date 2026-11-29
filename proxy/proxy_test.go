@@ -635,6 +635,49 @@ func TestProxyShutdown(t *testing.T) {
 	}
 }
 
+func TestProxyServe(t *testing.T) {
+	helper := &testProxyHelper{
+		server: &http.Server{},
+	}
+	helper.init(t)
+	defer helper.ln.Close()
+	go helper.server.Serve(helper.ln)
+	defer helper.tlsPlainLn.Close()
+	go helper.server.Serve(helper.tlsLn)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	handleError(t, err)
+	testProxy := helper.testProxy
+	errCh := make(chan error)
+	go func() {
+		errCh <- testProxy.Serve(ln)
+	}()
+
+	proxyClient := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+			},
+			Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: ln.Addr().String()}),
+		},
+	}
+	testSendRequest(t, helper.httpEndpoint, proxyClient, "ok")
+	testSendRequest(t, helper.httpsEndpoint, proxyClient, "ok")
+
+	if err := testProxy.Close(); err != nil {
+		t.Fatalf("close got error %v", err)
+	}
+
+	select {
+	case err := <-errCh:
+		if err != http.ErrServerClosed {
+			t.Fatalf("expected ErrServerClosed error, but got %v", err)
+		}
+	case <-time.After(time.Millisecond * 10):
+		t.Fatal("close timeout")
+	}
+}
+
 func TestOnUpstreamCert(t *testing.T) {
 	helper := &testProxyHelper{
 		server:    &http.Server{},
