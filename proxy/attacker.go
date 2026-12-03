@@ -45,6 +45,20 @@ type attacker struct {
 	listener *attackerListener
 }
 
+// interceptionName returns the name the interception certificate is generated
+// for. A TLS client sends no SNI when the host it connects to is an IP address,
+// so chi.ServerName is empty for an IP-literal target. The CONNECT authority is
+// then the name the certificate has to be valid for.
+func interceptionName(serverName, authority string) string {
+	if serverName != "" {
+		return serverName
+	}
+	if host, _, err := net.SplitHostPort(authority); err == nil {
+		return host
+	}
+	return authority
+}
+
 func newAttacker(proxy *Proxy) (*attacker, error) {
 	ca, err := newCa(proxy.Opts)
 	if err != nil {
@@ -358,7 +372,11 @@ func (a *attacker) httpsTlsDial(ctx context.Context, cconn net.Conn, conn net.Co
 				}
 			}
 
-			c, err := a.ca.GetCert(chi.ServerName)
+			authority := ""
+			if connCtx.ServerConn != nil {
+				authority = connCtx.ServerConn.Address
+			}
+			c, err := a.ca.GetCert(interceptionName(chi.ServerName, authority))
 			if err != nil {
 				return nil, err
 			}
@@ -423,7 +441,7 @@ func (a *attacker) httpsLazyAttack(ctx context.Context, cconn net.Conn, req *htt
 		SessionTicketsDisabled: true, // 设置此值为 true ，确保每次都会调用下面的 GetConfigForClient 方法
 		GetConfigForClient: func(chi *tls.ClientHelloInfo) (*tls.Config, error) {
 			connCtx.ClientConn.clientHello = chi
-			c, err := a.ca.GetCert(chi.ServerName)
+			c, err := a.ca.GetCert(interceptionName(chi.ServerName, req.Host))
 			if err != nil {
 				return nil, err
 			}
