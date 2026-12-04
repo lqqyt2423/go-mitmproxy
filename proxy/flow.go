@@ -150,6 +150,23 @@ type WebSocketMessage struct {
 	Content    []byte
 	FromClient bool
 	Timestamp  time.Time
+
+	// dropped is set by Drop. It is unexported so that a drop cannot be
+	// undone.
+	dropped bool
+}
+
+// Drop stops the relay from forwarding the message to the peer, like
+// message.drop() in Python mitmproxy. It only has an effect when called from
+// a WebSocketMessageModifier.
+func (m *WebSocketMessage) Drop() {
+	m.dropped = true
+}
+
+// IsDropped reports whether Drop was called on the message, so that a reader
+// of the recorded flow can tell forwarded messages from dropped ones.
+func (m *WebSocketMessage) IsDropped() bool {
+	return m.dropped
 }
 
 func (m *WebSocketMessage) MarshalJSON() ([]byte, error) {
@@ -158,11 +175,13 @@ func (m *WebSocketMessage) MarshalJSON() ([]byte, error) {
 		Content    string `json:"content"`    // base64 encoded
 		FromClient bool   `json:"fromClient"`
 		Timestamp  string `json:"timestamp"`
+		Dropped    bool   `json:"dropped,omitempty"`
 	}{
 		Type:       m.Type,
 		Content:    string(m.Content), // []byte 会被编码为 base64
 		FromClient: m.FromClient,
 		Timestamp:  m.Timestamp.Format(time.RFC3339Nano),
+		Dropped:    m.dropped,
 	}
 	return json.Marshal(typeAlias)
 }
@@ -177,6 +196,9 @@ func newWebSocketMessage(msgType int, content []byte, fromClient bool) *WebSocke
 }
 
 type WebSocketData struct {
+	// Messages records every WebSocket message of the flow. Content is what
+	// was forwarded, after any WebSocketMessageModifier changed it, and
+	// IsDropped reports whether the message was dropped instead.
 	Messages []*WebSocketMessage
 
 	mu sync.Mutex
@@ -188,11 +210,14 @@ func newWebSocketData() *WebSocketData {
 	}
 }
 
-func (wsData *WebSocketData) addMessage(msgType int, content []byte, fromClient bool) {
+// addMessage records a new message and returns it, so that the relay can run
+// the modifiers on it.
+func (wsData *WebSocketData) addMessage(msgType int, content []byte, fromClient bool) *WebSocketMessage {
 	msg := newWebSocketMessage(msgType, content, fromClient)
 	wsData.mu.Lock()
 	defer wsData.mu.Unlock()
 	wsData.Messages = append(wsData.Messages, msg)
+	return msg
 }
 
 // SSEEvent represents a single Server-Sent Event
