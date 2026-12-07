@@ -37,6 +37,12 @@ func GetProxyConn(ctx context.Context, proxyUrl *url.URL, address string, sslIns
 		})
 		conn, err = dc.DialContext(ctx, "tcp", address)
 		if err != nil {
+			// x/net/internal/socks DialContext closes the underlying conn itself and
+			// returns (nil, err) on any failure; a defensive nil check keeps this safe
+			// across x/net versions and proxy implementations.
+			if conn != nil {
+				conn.Close()
+			}
 			return nil, err
 		}
 		return conn, err
