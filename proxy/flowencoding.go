@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"errors"
 	"io"
 	"strconv"
@@ -110,6 +111,13 @@ func decode(enc string, body []byte) ([]byte, error) {
 		}
 		return buf.Bytes(), nil
 	} else if enc == "deflate" {
+		// "deflate" is zlib-wrapped (RFC 9110), but some servers send raw DEFLATE
+		if zreader, err := zlib.NewReader(bytes.NewReader(body)); err == nil {
+			buf := bytes.NewBuffer(make([]byte, 0))
+			if _, err = io.Copy(buf, zreader); err == nil {
+				return buf.Bytes(), nil
+			}
+		}
 		dreader := flate.NewReader(bytes.NewReader(body))
 		buf := bytes.NewBuffer(make([]byte, 0))
 		_, err := io.Copy(buf, dreader)
