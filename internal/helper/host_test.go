@@ -2,6 +2,9 @@ package helper
 
 import (
 	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -113,5 +116,37 @@ func TestGetProxyConnSocks5DialFailure(t *testing.T) {
 	_, err = GetProxyConn(ctx, proxyUrl, "127.0.0.1:80", false)
 	if err == nil {
 		t.Error("Expected error when dialing through closed/invalid port, got nil")
+	}
+}
+
+func TestGetProxyConnProxyAuthorization(t *testing.T) {
+	tests := []struct {
+		name     string
+		user     *url.Userinfo
+		expected string
+	}{
+		{"plain", url.UserPassword("user", "pass"), "user:pass"},
+		{"special characters", url.UserPassword("user@example.com", "p@ss:w0rd!"), "user@example.com:p@ss:w0rd!"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got <- r.Header.Get("Proxy-Authorization")
+			}))
+			defer server.Close()
+
+			proxyUrl := &url.URL{Scheme: "http", Host: server.Listener.Addr().String(), User: tt.user}
+			conn, err := GetProxyConn(context.Background(), proxyUrl, "example.com:443", false)
+			if err != nil {
+				t.Fatalf("GetProxyConn failed: %v", err)
+			}
+			conn.Close()
+
+			expected := "Basic " + base64.StdEncoding.EncodeToString([]byte(tt.expected))
+			if auth := <-got; auth != expected {
+				t.Errorf("Expected Proxy-Authorization %q but got %q", expected, auth)
+			}
+		})
 	}
 }
