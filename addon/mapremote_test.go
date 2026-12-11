@@ -233,3 +233,28 @@ func TestMapItemReplace(t *testing.T) {
 		t.Errorf("Expected %v, but got %v", should, req.URL.String())
 	}
 }
+
+func TestMapRemoteWildcardMatchesDirRoot(t *testing.T) {
+	item := &mapRemoteItem{
+		From:   &mapFrom{Path: "/hello/*"},
+		To:     &mapRemoteTo{Path: "/world"},
+		Enable: true,
+	}
+	for reqPath, want := range map[string]string{
+		"/hello":     "/world",
+		"/hello/abc": "/world/abc",
+	} {
+		req := &proxy.Request{Method: "GET", URL: &url.URL{Scheme: "https", Host: "example.com", Path: reqPath}}
+		if !item.match(req) {
+			t.Fatalf("expected %s to match /hello/*", reqPath)
+		}
+		if got := item.replace(req).URL.Path; got != want {
+			t.Fatalf("%s: got %s, want %s", reqPath, got, want)
+		}
+	}
+
+	req := &proxy.Request{Method: "GET", URL: &url.URL{Scheme: "https", Host: "example.com", Path: "/helloworld"}}
+	if item.match(req) {
+		t.Fatalf("expected /helloworld not to match /hello/*")
+	}
+}

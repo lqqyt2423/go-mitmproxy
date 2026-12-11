@@ -58,7 +58,16 @@ func (item *mapRemoteItem) match(req *proxy.Request) bool {
 	if !item.Enable {
 		return false
 	}
-	return item.From.match(req)
+	if item.From.match(req) {
+		return true
+	}
+	// Rule 2 above: "/hello/*" also maps "/hello" itself.
+	if strings.HasSuffix(item.From.Path, "/*") && req.URL.Path == strings.TrimSuffix(item.From.Path, "/*") {
+		from := *item.From
+		from.Path = ""
+		return from.match(req)
+	}
+	return false
 }
 
 func (item *mapRemoteItem) replace(req *proxy.Request) *proxy.Request {
