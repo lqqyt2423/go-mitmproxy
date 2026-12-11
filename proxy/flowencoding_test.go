@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"compress/flate"
+	"compress/gzip"
 	"compress/zlib"
 	"net/http"
 	"testing"
@@ -61,5 +62,46 @@ func TestDecodedBodyDeflate(t *testing.T) {
 				t.Fatalf("response: got %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// Content codings are case-insensitive and x-gzip is an alias of gzip (RFC 9110 8.4.1).
+func TestDecodedBodyContentEncodingCase(t *testing.T) {
+	want := []byte("hello, gzip content-encoding")
+
+	var gzBody bytes.Buffer
+	gw := gzip.NewWriter(&gzBody)
+	if _, err := gw.Write(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, enc := range []string{"gzip", "GZIP", "Gzip", "x-gzip", " gzip "} {
+		t.Run(enc, func(t *testing.T) {
+			header := http.Header{}
+			header.Set("Content-Encoding", enc)
+
+			resp := &Response{Header: header, Body: gzBody.Bytes()}
+			got, err := resp.DecodedBody()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+
+	header := http.Header{}
+	header.Set("Content-Encoding", "Identity")
+	resp := &Response{Header: header, Body: want}
+	got, err := resp.DecodedBody()
+	if err != nil {
+		t.Fatalf("identity: unexpected error: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("identity: got %q, want %q", got, want)
 	}
 }
