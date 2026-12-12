@@ -74,7 +74,9 @@ func (item *mapLocalItem) response(req *proxy.Request) (string, *proxy.Response)
 	if item.From.Path != "" && strings.HasSuffix(item.From.Path, "/*") {
 		subPath = req.URL.Path[len(item.From.Path)-2:]
 	}
-	filepath := path.Join(item.To.Path, subPath)
+	// Clean the sub path as an absolute path first, so ".." segments cannot
+	// climb out of the mapped directory.
+	filepath := path.Join(item.To.Path, path.Clean("/"+subPath))
 
 	stat, resp = getStat(filepath)
 	if resp != nil {
