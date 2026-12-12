@@ -74,7 +74,9 @@ func GetProxyConn(ctx context.Context, proxyUrl *url.URL, address string, sslIns
 			Header: http.Header{},
 		}
 		if proxyUrl.User != nil {
-			connectReq.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(proxyUrl.User.String())))
+			password, _ := proxyUrl.User.Password()
+			auth := proxyUrl.User.Username() + ":" + password
+			connectReq.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(auth)))
 		}
 		connectCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 		defer cancel()
