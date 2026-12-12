@@ -256,7 +256,7 @@ func (a *attacker) serverTlsHandshake(ctx context.Context, connCtx *ConnContext)
 	serverTlsConfig := &tls.Config{
 		InsecureSkipVerify: proxy.Opts.SslInsecure,
 		KeyLogWriter:       helper.GetTlsKeyLogWriter(),
-		ServerName:         clientHello.ServerName,
+		ServerName:         interceptionName(clientHello.ServerName, serverConn.Address),
 		NextProtos:         clientHello.SupportedProtos,
 		// CurvePreferences:   clientHello.SupportedCurves, // todo: 如果打开会出错
 		CipherSuites: clientHello.CipherSuites,
