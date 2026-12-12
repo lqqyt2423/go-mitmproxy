@@ -107,6 +107,9 @@ func (a *attacker) newServerConfig() *http.Server {
 }
 
 func newCa(opts *Options) (cert.CA, error) {
+	if opts.CustomCA != nil {
+		return opts.CustomCA, nil
+	}
 	newCaFunc := opts.NewCaFunc
 	if newCaFunc != nil {
 		return newCaFunc()
