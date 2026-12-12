@@ -42,7 +42,7 @@ func (req *Request) DecodedBody() ([]byte, error) {
 	}
 
 	enc := req.Header.Get("Content-Encoding")
-	if enc == "" || enc == "identity" {
+	if enc == "" || strings.EqualFold(strings.TrimSpace(enc), "identity") {
 		return req.Body, nil
 	}
 
@@ -61,7 +61,7 @@ func (r *Response) DecodedBody() ([]byte, error) {
 	}
 
 	enc := r.Header.Get("Content-Encoding")
-	if enc == "" || enc == "identity" {
+	if enc == "" || strings.EqualFold(strings.TrimSpace(enc), "identity") {
 		return r.Body, nil
 	}
 
@@ -87,7 +87,9 @@ func (r *Response) ReplaceToDecodedBody() {
 }
 
 func decode(enc string, body []byte) ([]byte, error) {
-	if enc == "gzip" {
+	// Content codings are case-insensitive, and x-gzip is an alias of gzip (RFC 9110 8.4.1)
+	enc = strings.ToLower(strings.TrimSpace(enc))
+	if enc == "gzip" || enc == "x-gzip" {
 		dreader, err := gzip.NewReader(bytes.NewReader(body))
 		if err != nil {
 			return nil, err
