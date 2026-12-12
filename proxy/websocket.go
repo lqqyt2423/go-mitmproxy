@@ -160,6 +160,30 @@ func (h *webSocketHandler) handle(serverConn, clientConn net.Conn, f *Flow) erro
 // can shorten it.
 var webSocketEndWait = 5 * time.Second
 
+// processMessage records a message and runs the addon hooks for it: first
+// every WebSocketMessageModifier, in addon order, then every WebSocketMessage
+// hook. Modifiers change the recorded message in place (reassign Content or
+// call Drop), so the WebSocketMessage hooks, the recorded flow and the peer
+// all see the same, final message. It returns the content to forward and
+// whether the message was dropped, as the modifiers left them: changes a
+// WebSocketMessage hook makes are not forwarded.
+//
+// The caller must hold hookMu, so a modifier changing a message's Content
+// never races a hook for the other direction reading it.
+func (h *webSocketHandler) processMessage(f *Flow, msgType int, msg []byte, fromClient bool) (content []byte, dropped bool) {
+	wsMsg := f.WebSocket.addMessage(msgType, msg, fromClient)
+	for _, addon := range h.proxy.Addons {
+		if m, ok := addon.(WebSocketMessageModifier); ok {
+			m.RewriteWebSocketMessage(f, wsMsg)
+		}
+	}
+	content, dropped = wsMsg.Content, wsMsg.dropped
+	for _, addon := range h.proxy.Addons {
+		addon.WebSocketMessage(f)
+	}
+	return content, dropped
+}
+
 // forwardMessages 双向转发 WebSocket 消息
 func (h *webSocketHandler) forwardMessages(clientWS, serverWS *websocket.Conn, f *Flow) error {
 	defer func() {
@@ -169,9 +193,8 @@ func (h *webSocketHandler) forwardMessages(clientWS, serverWS *websocket.Conn, f
 	}()
 
 	// hookMu makes the two directions take turns recording a message and
-	// running its WebSocketMessage hooks, so a hook always sees its own
-	// message as the last one in f.WebSocket.Messages. Network reads and
-	// writes stay outside it.
+	// running its hooks, so a hook always sees its own message as the last
+	// one in f.WebSocket.Messages. Network reads and writes stay outside it.
 	var hookMu sync.Mutex
 
 	errChan := make(chan error, 2)
@@ -197,13 +220,12 @@ func (h *webSocketHandler) forwardMessages(clientWS, serverWS *websocket.Conn, f
 			}
 
 			hookMu.Lock()
-			f.WebSocket.addMessage(msgType, msg, true)
-			for _, addon := range h.proxy.Addons {
-				addon.WebSocketMessage(f)
-			}
+			content, dropped := h.processMessage(f, msgType, msg, true)
 			hookMu.Unlock()
-
-			if err := serverWS.WriteMessage(msgType, msg); err != nil {
+			if dropped {
+				continue
+			}
+			if err := serverWS.WriteMessage(msgType, content); err != nil {
 				log.Errorf("Client -> Server: Write error: %v", err)
 				errChan <- err
 				return
@@ -232,13 +254,12 @@ func (h *webSocketHandler) forwardMessages(clientWS, serverWS *websocket.Conn, f
 			}
 
 			hookMu.Lock()
-			f.WebSocket.addMessage(msgType, msg, false)
-			for _, addon := range h.proxy.Addons {
-				addon.WebSocketMessage(f)
-			}
+			content, dropped := h.processMessage(f, msgType, msg, false)
 			hookMu.Unlock()
-
-			if err := clientWS.WriteMessage(msgType, msg); err != nil {
+			if dropped {
+				continue
+			}
+			if err := clientWS.WriteMessage(msgType, content); err != nil {
 				log.Errorf("Server -> Client: Write error: %v", err)
 				errChan <- err
 				return
