@@ -78,11 +78,21 @@ func (item *mapRemoteItem) replace(req *proxy.Request) *proxy.Request {
 		req.URL.Host = item.To.Host
 	}
 	if item.To.Path != "" {
+		// path.Join drops a trailing slash, which servers often treat as a
+		// different resource ("/dir/" vs "/dir"), so keep it from the part of
+		// the path that ends the new URL.
+		slashFrom := item.To.Path
 		if item.From.Path != "" && strings.HasSuffix(item.From.Path, "/*") {
 			subPath := req.URL.Path[len(item.From.Path)-2:]
 			req.URL.Path = path.Join("/", item.To.Path, subPath)
+			if subPath != "" {
+				slashFrom = subPath
+			}
 		} else {
 			req.URL.Path = path.Join("/", item.To.Path)
+		}
+		if strings.HasSuffix(slashFrom, "/") && !strings.HasSuffix(req.URL.Path, "/") {
+			req.URL.Path += "/"
 		}
 	}
 	return req
