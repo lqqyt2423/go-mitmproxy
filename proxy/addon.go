@@ -46,7 +46,8 @@ type Addon interface {
 	AccessProxyServer(req *http.Request, res http.ResponseWriter)
 
 	WebSocketStart(*Flow)
-	// Each WebSocket message, after it is recorded; it is the last entry in
+	// Each WebSocket message, after it is recorded and after any
+	// WebSocketMessageModifier has changed it; it is the last entry in
 	// f.WebSocket.Messages. Hooks for the two directions of a connection run
 	// one at a time, so a slow hook delays messages in both directions.
 	WebSocketMessage(*Flow)
@@ -67,6 +68,24 @@ type Addon interface {
 
 	// HTTP CONNECT request failed with error
 	HTTPConnectError(*Flow, error)
+}
+
+// WebSocketMessageModifier is an optional interface an Addon can implement to
+// rewrite or drop a WebSocket message before it is forwarded. For each
+// message, the relay first runs RewriteWebSocketMessage on every addon that
+// implements it, in addon order, and then runs the WebSocketMessage hooks.
+//
+// The message passed is the one recorded in f.WebSocket.Messages. Assign a
+// new Content (of any length) to change what is forwarded, or call Drop to
+// stop it being forwarded. The message type cannot be changed. Each modifier
+// sees the changes made by the ones before it, and the WebSocketMessage hooks
+// see the final result. Changes made in a WebSocketMessage hook are not
+// forwarded.
+//
+// Hooks for the two directions of a connection run one at a time, so a slow
+// modifier delays messages in both directions.
+type WebSocketMessageModifier interface {
+	RewriteWebSocketMessage(*Flow, *WebSocketMessage)
 }
 
 // BaseAddon do nothing
