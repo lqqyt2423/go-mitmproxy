@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"strconv"
 	"strings"
@@ -13,13 +14,20 @@ import (
 
 // sseReader wraps an io.Reader to parse SSE events and trigger hooks
 type sseReader struct {
-	flow     *Flow
-	proxy    *Proxy
-	reader   *bufio.Reader
-	buffer   []byte      // 当前事件累积的数据
-	started  bool
-	ended    bool
-	mu       sync.Mutex
+	flow   *Flow
+	proxy  *Proxy
+	reader *bufio.Reader
+	// line holds the current line, without its line ending. lines holds the
+	// lines of the current event. Together they are all that is kept of the
+	// stream, so each byte is examined once.
+	line  []byte
+	lines []string
+	// skipLF is set when the last line ended with CR, so that an LF at the
+	// start of the next read is taken as part of that CRLF.
+	skipLF  bool
+	started bool
+	ended   bool
+	mu      sync.Mutex
 }
 
 // newSSEReader creates a new SSE reader wrapper
@@ -28,7 +36,6 @@ func newSSEReader(f *Flow, r io.Reader) io.Reader {
 		flow:   f,
 		proxy:  f.ConnContext.proxy,
 		reader: bufio.NewReader(r),
-		buffer: make([]byte, 0, 1024),
 	}
 }
 
@@ -44,11 +51,7 @@ func (sr *sseReader) Read(p []byte) (n int, err error) {
 	// 从底层 reader 读取数据
 	n, err = sr.reader.Read(p)
 	if n > 0 {
-		// 将新数据添加到 buffer
-		sr.buffer = append(sr.buffer, p[:n]...)
-
-		// 解析 buffer 中的所有完整事件
-		sr.parseEvents()
+		sr.parseEvents(p[:n])
 	}
 
 	if err != nil {
@@ -67,63 +70,49 @@ func (sr *sseReader) Read(p []byte) (n int, err error) {
 	return n, nil
 }
 
-// parseEvents parses SSE events from the buffer
-func (sr *sseReader) parseEvents() {
-	// 在 buffer 中查找事件分隔符 \n\n
-	for {
-		// 查找下一个事件结束位置
-		eventEnd := sr.findEventEnd()
-		if eventEnd == -1 {
-			// 没有找到完整事件，等待更多数据
-			break
+// parseEvents splits data into lines and reports each event when the blank
+// line that ends it arrives. Lines may end with LF, CRLF or CR, as the SSE
+// format allows.
+func (sr *sseReader) parseEvents(data []byte) {
+	for len(data) > 0 {
+		if sr.skipLF {
+			sr.skipLF = false
+			if data[0] == '\n' {
+				data = data[1:]
+				continue
+			}
 		}
-
-		// 提取一个完整的事件
-		eventData := string(sr.buffer[:eventEnd])
-		if len(eventData) > 0 {
-			// 解析并触发事件
-			sr.parseAndFlushEvent(eventData)
+		i := bytes.IndexAny(data, "\r\n")
+		if i < 0 {
+			sr.line = append(sr.line, data...)
+			return
 		}
-
-		// 移除已处理的数据（包括 \n\n）
-		sr.buffer = sr.buffer[eventEnd+2:]
+		sr.line = append(sr.line, data[:i]...)
+		sr.skipLF = data[i] == '\r'
+		data = data[i+1:]
+		sr.endLine()
 	}
 }
 
-// findEventEnd 在 buffer 中查找 \n\n 的位置
-func (sr *sseReader) findEventEnd() int {
-	for i := 0; i < len(sr.buffer)-1; i++ {
-		if sr.buffer[i] == '\n' && sr.buffer[i+1] == '\n' {
-			return i
-		}
-	}
-	return -1
-}
-
-// parseAndFlushEvent 解析并触发一个事件
-func (sr *sseReader) parseAndFlushEvent(eventData string) {
-	event := sr.parseEvent(eventData)
-
-	// 只处理有 data 字段的事件
-	if event.Data != "" {
-		// 保存到 Flow 中
-		sr.flow.SSE.addEvent(event)
-
-		// 触发 SSEMessage hook（通过 f.SSE.Events 访问最新事件）
-		for _, addon := range sr.proxy.Addons {
-			addon.SSEMessage(sr.flow)
-		}
-	}
-}
-
-// flushEvent 解析并触发当前缓冲区中的事件
-func (sr *sseReader) flushEvent() {
-	if len(sr.buffer) == 0 {
+// endLine adds the current line to the current event, or, if the line is
+// blank, reports the event.
+func (sr *sseReader) endLine() {
+	if len(sr.line) == 0 {
+		sr.dispatchEvent()
 		return
 	}
+	sr.lines = append(sr.lines, string(sr.line))
+	sr.line = sr.line[:0]
+}
 
-	// 解析事件
-	event := sr.parseEvent(string(sr.buffer))
+// dispatchEvent parses the current event's lines and, if the event has data,
+// records it and runs the SSEMessage hooks.
+func (sr *sseReader) dispatchEvent() {
+	if len(sr.lines) == 0 {
+		return
+	}
+	event := sr.parseEvent(strings.Join(sr.lines, "\n"))
+	sr.lines = sr.lines[:0]
 
 	// 只处理有 data 字段的事件
 	if event.Data != "" {
@@ -135,9 +124,15 @@ func (sr *sseReader) flushEvent() {
 			addon.SSEMessage(sr.flow)
 		}
 	}
+}
 
-	// 清空 buffer
-	sr.buffer = sr.buffer[:0]
+// flushEvent reports an event that the stream ended without a blank line.
+func (sr *sseReader) flushEvent() {
+	if len(sr.line) > 0 {
+		sr.lines = append(sr.lines, string(sr.line))
+		sr.line = sr.line[:0]
+	}
+	sr.dispatchEvent()
 }
 
 // parseEvent 解析 SSE 事件文本
