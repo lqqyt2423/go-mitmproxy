@@ -29,6 +29,7 @@ type Config struct {
 	DumpLevel    int      // dump level: 0 - header, 1 - header + body
 	Upstream     string   // upstream proxy
 	UpstreamCert bool     // Connect to upstream server to look up certificate details. Default: True
+	BoringFail   bool     // Enable CVE-2026-114015 BoringFail mode for unpatched iOS/macOS
 	MapRemote    string   // map remote config filename
 	MapLocal     string   // map local config filename
 	LogFile      string   // log file path
@@ -65,6 +66,7 @@ func main() {
 		CaRootPath:        config.CertPath,
 		Upstream:          config.Upstream,
 		LogFilePath:       config.LogFile,
+		BoringFail:        config.BoringFail,
 	}
 
 	p, err := proxy.NewProxy(opts)
@@ -73,6 +75,9 @@ func main() {
 	}
 
 	log.Infof("go-mitmproxy version %v", p.Version)
+	if config.BoringFail {
+		log.Warn("BoringFail mode enabled (CVE-2026-114015): sends malformed leaf + genuine upstream chain for unpatched Apple libboringssl devices; breaks TLS verification on Android/Linux/Windows/patched OS and does not cover HTTP/3 QUIC")
+	}
 
 	if len(config.IgnoreHosts) > 0 {
 		p.SetShouldInterceptRule(func(req *http.Request) bool {

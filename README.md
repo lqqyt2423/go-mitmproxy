@@ -8,6 +8,33 @@
 
 `go-mitmproxy` is a Golang implementation of [mitmproxy](https://mitmproxy.org/) that supports man-in-the-middle attacks and parsing, monitoring, and tampering with HTTP/HTTPS traffic.
 
+## Fork Enhancements
+
+This fork (`github.com/zhaoboy9692/go-mitmproxy`) extends upstream `lqqyt2423/go-mitmproxy` with the following capabilities:
+
+- **`CustomCA` Pre-Existing Intermediate CA Support**: Load an existing RSA or EC intermediate CA and optional chain PEM files via `cert.NewCustomCA` and `proxy.Options.CustomCA` for zero-config MITM (see [cmd/proxy_with_custom_ca/main.go](./cmd/proxy_with_custom_ca/main.go) and [examples/trusted-ca](./examples/trusted-ca)).
+- **`-boringfail` / `cert.BoringFailCA` (CVE-2026-114015 Compatibility Mode)**: Sends `[validity-corrupted self-signed P-256 leaf + target's genuine public certificate chain]` using Go's `tls.Certificate.Leaf` pre-parsed hook so unpatched Apple `libboringssl` devices (iOS `< 18.7.13 / 27.3.1` and older macOS) can decrypt HTTPS traffic without installing or trusting a proxy root CA. Genuine upstream chains are fetched via `singleflight` + TTL cache and respect `http`/`https` CONNECT and `socks5` upstream proxies without bypassing them.
+  - **Limitations**: Breaks TLS certificate verification on Android, Linux, Windows, and patched Apple systems (disable when not testing unpatched Apple devices); applies to TLS over TCP and does not affect HTTP/3 (QUIC); targets the system TLS stack only.
+- **`cert.SwitchableCA` & Runtime Hot Toggle**: `proxy.NewProxy` automatically wraps standard `SelfSignCA` / `CustomCA` / `NewCaFunc` in `*cert.SwitchableCA`, enabling lock-free atomic switching via the `-boringfail` flag, `proxy.Options.BoringFail`, or `(*proxy.Proxy).SetBoringFail(bool)` / `(*proxy.Proxy).BoringFailEnabled()` (effective immediately on the next TLS handshake while `GetCertificate()` continues returning the standard root CA).
+- **Additional Fork Improvements**:
+  - **Server-Sent Events (SSE) Real-Time Streaming Hooks**: `Addon` callbacks `SSEStart`, `SSEMessage`, and `SSEEnd` for live SSE inspection.
+  - **`InstanceLogAddon` Structured File Logging**: `proxy.NewInstanceLogAddonWithFile` (and CLI `-log_file`) for per-instance structured connection/request logs.
+  - **Protocol & Stability Fixes**: WebSocket request header forwarding & hook ordering, SOCKS5 dial nil-dereference fix, and GREASE value skipping in TLS version negotiation.
+
+### Using this Fork in Go Modules
+
+```go
+// go.mod
+replace github.com/lqqyt2423/go-mitmproxy => github.com/zhaoboy9692/go-mitmproxy latest
+```
+
+```go
+p, err := proxy.NewProxy(&proxy.Options{
+	Addr:       ":9080",
+	BoringFail: true, // or toggle dynamically via p.SetBoringFail(true/false)
+})
+```
+
 ## Key features
 
 - Parses HTTP/HTTPS traffic and displays traffic details via a [web interface](#web-interface).
@@ -59,20 +86,28 @@ Usage of go-mitmproxy:
     	proxy listen addr (default ":9080")
   -allow_hosts value
     	a list of allow hosts
+  -boringfail
+    	enable CVE-2026-114015 BoringFail mode (malformed leaf + genuine upstream chain for unpatched iOS/macOS)
   -cert_path string
     	path of generate cert files
   -debug int
     	debug mode: 1 - print debug log, 2 - show debug from
+  -dump string
+    	dump filename
+  -dump_level int
+    	dump level: 0 - header, 1 - header + body
   -f string
-    	Read configuration from file by passing in the file path of a JSON configuration file.
+    	read config from the filename
   -ignore_hosts value
     	a list of ignore hosts
+  -log_file string
+    	log file path
   -map_local string
     	map local config filename
   -map_remote string
     	map remote config filename
   -proxyauth string
-        enable proxy authentication. Format: "username:pass", "user1:pass1|user2:pass2","any" to accept any user/pass combination
+    	enable proxy authentication. Format: "username:pass", "user1:pass1|user2:pass2","any" to accept any user/pass combination
   -ssl_insecure
     	not verify upstream server SSL/TLS certificates.
   -upstream string

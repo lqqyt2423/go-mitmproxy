@@ -45,7 +45,7 @@ type attacker struct {
 }
 
 func newAttacker(proxy *Proxy) (*attacker, error) {
-	ca, err := newCa(proxy.Opts)
+	ca, err := newCaForProxy(proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,31 @@ func newAttacker(proxy *Proxy) (*attacker, error) {
 	}
 
 	return a, nil
+}
+
+func newCaForProxy(proxy *Proxy) (cert.CA, error) {
+	standardCA, err := newCa(proxy.Opts)
+	if err != nil {
+		return nil, err
+	}
+	if sw, ok := standardCA.(*cert.SwitchableCA); ok {
+		if proxy.Opts.BoringFail {
+			sw.SetBoringFail(true)
+		}
+		return sw, nil
+	}
+	bfCA, err := cert.NewBoringFailCA(cert.BoringFailOptions{
+		UpstreamErrFunc: proxy.resolveBoringFailUpstream,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sw, err := cert.NewSwitchableCA(standardCA, bfCA)
+	if err != nil {
+		return nil, err
+	}
+	sw.SetBoringFail(proxy.Opts.BoringFail)
+	return sw, nil
 }
 
 func newCa(opts *Options) (cert.CA, error) {

@@ -8,6 +8,33 @@
 
 `go-mitmproxy` 是一个用 Golang 实现的 [mitmproxy](https://mitmproxy.org/)，支持中间人攻击（Man-in-the-middle）并解析、监测、篡改 HTTP/HTTPS 流量。
 
+## Fork 增强能力
+
+本 fork（`github.com/zhaoboy9692/go-mitmproxy`）在原版 `lqqyt2423/go-mitmproxy` 基础上实际新增与强化了以下能力：
+
+- **`CustomCA` 预置中间 CA 免安装拦截**：支持通过 `cert.NewCustomCA` 与 `proxy.Options.CustomCA` 加载已有 RSA 或 EC 中间 CA 及附加证书链 PEM（参考 [cmd/proxy_with_custom_ca/main.go](./cmd/proxy_with_custom_ca/main.go) 与 [examples/trusted-ca](./examples/trusted-ca)）。
+- **`-boringfail` / `cert.BoringFailCA`（CVE-2026-114015 兼容模式）**：向客户端下发 `[畸形自签 P-256 叶子 + 目标站真实公网证书链]`（利用 `tls.Certificate.Leaf` 预解析机制让 Go 服务端直接完成 TLS 1.2/1.3 签名与发链），使未修补的 Apple `libboringssl` 设备（iOS `< 18.7.13 / 27.3.1`、老版本 macOS）无需安装或信任代理 CA 即可解密 HTTPS 流量；内置 `singleflight` 去重与 TTL 链缓存，支持 `http`/`https` CONNECT 与 `socks5` 上游代理且绝不绕过上游直连。
+  - **限制说明**：开启后会破坏 Android、Linux、Windows 与已修补系统的证书校验（非老版本 Apple 设备调试场景请关闭）；不覆盖 HTTP/3（QUIC）；仅针对系统 TLS 栈。
+- **`cert.SwitchableCA` 与 `Proxy` 运行时热切换**：`proxy.NewProxy` 会自动用 `*cert.SwitchableCA` 包装标准 `SelfSignCA` / `CustomCA` / `NewCaFunc`，支持通过 CLI `-boringfail`、`proxy.Options.BoringFail` 或 `(*proxy.Proxy).SetBoringFail(bool)` / `(*proxy.Proxy).BoringFailEnabled()` 原子热切换（下一次握手即时生效，`GetCertificate()` 始终返回标准根证书）。
+- **其他历史 Fork 增强**：
+  - **Server-Sent Events (SSE) 实时流式 Hook**：`Addon` 接口支持 `SSEStart`、`SSEMessage`、`SSEEnd` 实时事件回调；
+  - **`InstanceLogAddon` 多实例文件日志**：`proxy.NewInstanceLogAddonWithFile`（及 CLI `-log_file` 参数）支持按实例输出结构化连接与请求日志；
+  - **协议与稳定性改进**：WebSocket 请求头转发与 Hook 顺序修复、SOCKS5 拨号空指针修复、TLS 协商跳过 GREASE 值。
+
+### 在 Go Module 中引入本 Fork
+
+```go
+// go.mod
+replace github.com/lqqyt2423/go-mitmproxy => github.com/zhaoboy9692/go-mitmproxy latest
+```
+
+```go
+p, err := proxy.NewProxy(&proxy.Options{
+	Addr:       ":9080",
+	BoringFail: true, // 或运行期调用 p.SetBoringFail(true/false) 热切换
+})
+```
+
 ## 主要功能
 
 - 解析 HTTP/HTTPS 流量，可通过 [WEB 界面](#web-界面)查看流量详情。
@@ -56,33 +83,41 @@ go-mitmproxy -h
 ```txt
 Usage of go-mitmproxy:
   -addr string
-    	代理监听地址 (默认值为 ":9080")
+    	proxy listen addr (default ":9080")
   -allow_hosts value
-    	HTTPS解析域名白名单
+    	a list of allow hosts
+  -boringfail
+    	enable CVE-2026-114015 BoringFail mode (malformed leaf + genuine upstream chain for unpatched iOS/macOS)
   -cert_path string
-    	生成证书文件路径
+    	path of generate cert files
   -debug int
-    	调试模式：1-打印调试日志，2-显示调试来源
+    	debug mode: 1 - print debug log, 2 - show debug from
+  -dump string
+    	dump filename
+  -dump_level int
+    	dump level: 0 - header, 1 - header + body
   -f string
-    	从文件名读取配置，传入json配置文件地址
+    	read config from the filename
   -ignore_hosts value
-    	HTTPS解析域名黑名单
+    	a list of ignore hosts
+  -log_file string
+    	log file path
   -map_local string
-    	map local json配置文件地址
+    	map local config filename
   -map_remote string
-    	map remote json配置文件地址
+    	map remote config filename
   -proxyauth string
-        启用代理认证。格式："user:pass"、"user1:pass1|user2:pass2"，或使用 "any" 允许所有用户
+    	enable proxy authentication. Format: "username:pass", "user1:pass1|user2:pass2","any" to accept any user/pass combination
   -ssl_insecure
-    	不验证上游服务器的 SSL/TLS 证书
+    	not verify upstream server SSL/TLS certificates.
   -upstream string
-    	上游代理地址
+    	upstream proxy
   -upstream_cert
-    	连接上游服务器以查询证书详情 (默认值为 true)
+    	connect to upstream server to look up certificate details (default true)
   -version
-    	显示 go-mitmproxy 版本
+    	show go-mitmproxy version
   -web_addr string
-    	web 界面监听地址 (默认值为 ":9081")
+    	web interface listen addr (default ":9081")
 ```
 
 ## 作为包引入开发功能
