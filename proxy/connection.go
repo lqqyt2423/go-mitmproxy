@@ -20,6 +20,7 @@ type ClientConn struct {
 	NegotiatedProtocol string
 	UpstreamCert       bool // Connect to upstream server to look up certificate details. Default: True
 	clientHello        *tls.ClientHelloInfo
+	headerCase         *headerCaseRecorder // captures original request header name casing
 }
 
 func newClientConn(c net.Conn) *ClientConn {

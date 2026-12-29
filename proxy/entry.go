@@ -25,8 +25,11 @@ func (l *wrapListener) Accept() (net.Conn, error) {
 	}
 
 	proxy := l.proxy
+	rec := newHeaderCaseRecorder()
 	wc := newWrapClientConn(c, proxy)
+	wc.rec = rec
 	connCtx := newConnContext(wc, proxy)
+	connCtx.ClientConn.headerCase = rec
 	wc.connCtx = connCtx
 
 	for _, addon := range proxy.Addons {
@@ -42,6 +45,7 @@ type wrapClientConn struct {
 	r       *bufio.Reader
 	proxy   *Proxy
 	connCtx *ConnContext
+	rec     *headerCaseRecorder
 
 	closeMu   sync.Mutex
 	closed    bool
@@ -67,7 +71,11 @@ func (c *wrapClientConn) PeekBuffered() ([]byte, error) {
 }
 
 func (c *wrapClientConn) Read(data []byte) (int, error) {
-	return c.r.Read(data)
+	n, err := c.r.Read(data)
+	if n > 0 && c.rec != nil {
+		c.rec.feed(data[:n])
+	}
+	return n, err
 }
 
 func (c *wrapClientConn) Close() error {
@@ -245,6 +253,11 @@ func (e *entry) handleConnect(res http.ResponseWriter, req *http.Request) {
 
 func (e *entry) establishConnection(res http.ResponseWriter, f *Flow) (net.Conn, error) {
 	cconn, _, err := res.(http.Hijacker).Hijack()
+	if err == nil {
+		if wc, ok := cconn.(*wrapClientConn); ok {
+			wc.rec = nil
+		}
+	}
 	if err != nil {
 		for _, addon := range e.proxy.Addons {
 			addon.HTTPConnectError(f, err)
@@ -373,8 +386,10 @@ func (e *entry) httpsDialFirstAttack(res http.ResponseWriter, req *http.Request,
 				return http.ErrUseLastResponse
 			},
 		}
+		rec := newHeaderCaseRecorder()
+		f.ConnContext.ClientConn.headerCase = rec
 		proxy.attacker.listener.accept(&attackerConn{
-			Conn:    cconn,
+			Conn:    &recordingConn{Conn: cconn, rec: rec},
 			connCtx: f.ConnContext,
 		})
 		return
@@ -454,8 +469,10 @@ func (e *entry) httpsDialLazyAttack(res http.ResponseWriter, req *http.Request, 
 				return http.ErrUseLastResponse
 			},
 		}
+		rec := newHeaderCaseRecorder()
+		f.ConnContext.ClientConn.headerCase = rec
 		proxy.attacker.listener.accept(&attackerConn{
-			Conn:    cconn,
+			Conn:    &recordingConn{Conn: cconn, rec: rec},
 			connCtx: f.ConnContext,
 		})
 		return
