@@ -151,8 +151,12 @@ func (a *attacker) serveConn(clientTlsConn *tls.Conn, connCtx *ConnContext) {
 		return
 	}
 
+	// Record original request header name casing before net/http parses
+	// (net/http canonicalises header keys).
+	rec := newHeaderCaseRecorder()
+	connCtx.ClientConn.headerCase = rec
 	a.listener.accept(&attackerConn{
-		Conn:    clientTlsConn,
+		Conn:    &recordingConn{Conn: clientTlsConn, rec: rec},
 		connCtx: connCtx,
 	})
 }
@@ -622,6 +626,9 @@ func (a *attacker) attack(res http.ResponseWriter, req *http.Request) {
 		for _, v := range value {
 			proxyReq.Header.Add(key, v)
 		}
+	}
+	if rec := f.ConnContext.ClientConn.headerCase; rec != nil {
+		restoreHeaderCase(proxyReq.Header, rec.Next())
 	}
 
 	useSeparateClient := f.UseSeparateClient
