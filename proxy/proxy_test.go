@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -676,6 +678,49 @@ func TestProxyServe(t *testing.T) {
 	case <-time.After(time.Millisecond * 10):
 		t.Fatal("close timeout")
 	}
+}
+
+func TestProxyServeUnixSocket(t *testing.T) {
+	helper := &testProxyHelper{
+		server: &http.Server{},
+	}
+	helper.init(t)
+	defer helper.ln.Close()
+	go helper.server.Serve(helper.ln)
+	defer helper.tlsPlainLn.Close()
+	go helper.server.Serve(helper.tlsLn)
+
+	dir, err := os.MkdirTemp("", "proxy")
+	handleError(t, err)
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "proxy.sock")
+	ln, err := net.Listen("unix", sock)
+	handleError(t, err)
+	testProxy := helper.testProxy
+	go testProxy.Serve(ln)
+	defer testProxy.Close()
+
+	proxyClient := &http.Client{
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+			},
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			},
+			Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy"}),
+		},
+	}
+
+	t.Run("http request", func(t *testing.T) {
+		testSendRequest(t, helper.httpEndpoint, proxyClient, "ok")
+	})
+
+	t.Run("https tunnel", func(t *testing.T) {
+		testProxy.SetShouldInterceptRule(func(req *http.Request) bool { return false })
+		testSendRequest(t, helper.httpsEndpoint, proxyClient, "ok")
+	})
 }
 
 func TestOnUpstreamCert(t *testing.T) {

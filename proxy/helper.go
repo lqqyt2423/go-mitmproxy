@@ -38,6 +38,13 @@ func logErr(log *log.Entry, err error) (loged bool) {
 	return
 }
 
+func closeRead(c net.Conn) error {
+	if cr, ok := c.(interface{ CloseRead() error }); ok {
+		return cr.CloseRead()
+	}
+	return nil
+}
+
 // 转发流量
 func transfer(log *log.Entry, server, client io.ReadWriteCloser) {
 	done := make(chan struct{})
@@ -61,8 +68,8 @@ func transfer(log *log.Entry, server, client io.ReadWriteCloser) {
 		server.Close()
 
 		if clientConn, ok := client.(*wrapClientConn); ok {
-			err := clientConn.Conn.(*net.TCPConn).CloseRead()
-			log.Debugln("clientConn.Conn.(*net.TCPConn).CloseRead()", err)
+			err := closeRead(clientConn.Conn)
+			log.Debugln("closeRead(clientConn.Conn)", err)
 		}
 
 		select {
