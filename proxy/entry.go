@@ -122,7 +122,7 @@ func (c *wrapServerConn) Close() error {
 	}
 
 	if !c.connCtx.ClientConn.Tls {
-		c.connCtx.ClientConn.Conn.(*wrapClientConn).Conn.(*net.TCPConn).CloseRead()
+		closeRead(c.connCtx.ClientConn.Conn.(*wrapClientConn).Conn)
 	} else {
 		// if keep-alive connection close
 		if c.connCtx.serverConnClosed() {
