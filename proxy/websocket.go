@@ -107,6 +107,7 @@ func (h *webSocketHandler) handle(serverConn, clientConn net.Conn, f *Flow) erro
 		},
 		// 使用已有的连接，不需要重新拨号
 		HandshakeTimeout: 0,
+		Subprotocols:     websocket.Subprotocols(clientReq),
 	}
 
 	serverURL := "ws://" + clientReq.Host + clientReq.URL.RequestURI()
@@ -114,7 +115,7 @@ func (h *webSocketHandler) handle(serverConn, clientConn net.Conn, f *Flow) erro
 
 	// Dialer 会自动添加所有必需的 WebSocket 握手头
 	// 我们不传递 clientReq.Header，避免重复头的错误
-	serverWS, _, err := dialer.Dial(serverURL, nil)
+	serverWS, _, err := dialer.Dial(serverURL, cloneHeaderWithoutWSHandshake(clientReq.Header))
 	if err != nil {
 		log.Errorf("Failed to dial server: %v", err)
 		return err
@@ -129,6 +130,7 @@ func (h *webSocketHandler) handle(serverConn, clientConn net.Conn, f *Flow) erro
 	upgrader := &websocket.Upgrader{
 		ReadBufferSize:  1024,
 		WriteBufferSize: 1024,
+		Subprotocols:    []string{serverWS.Subprotocol()},
 		CheckOrigin: func(r *http.Request) bool {
 			return true // 代理模式下总是允许
 		},
@@ -303,6 +305,7 @@ func (h *webSocketHandler) handleWSS(res http.ResponseWriter, req *http.Request)
 		NetDial: func(network, addr string) (net.Conn, error) {
 			return serverConn.Conn, nil
 		},
+		Subprotocols: websocket.Subprotocols(req),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: h.proxy.Opts.SslInsecure,
 		},
@@ -319,6 +322,7 @@ func (h *webSocketHandler) handleWSS(res http.ResponseWriter, req *http.Request)
 	upgrader := &websocket.Upgrader{
 		ReadBufferSize:  1024,
 		WriteBufferSize: 1024,
+		Subprotocols:    []string{serverWS.Subprotocol()},
 		CheckOrigin: func(r *http.Request) bool {
 			return true // 代理模式下总是允许
 		},

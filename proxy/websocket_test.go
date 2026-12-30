@@ -274,6 +274,69 @@ func TestWebSocketWSProxy(t *testing.T) {
 		// 等待连接关闭
 		time.Sleep(time.Millisecond * 100)
 	})
+
+	t.Run("should forward the subprotocol and request headers to the WS server", func(t *testing.T) {
+		upgrader := websocket.Upgrader{
+			Subprotocols: []string{"chat"},
+			CheckOrigin: func(r *http.Request) bool {
+				return true
+			},
+		}
+		handshakeHeaders := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			conn.WriteMessage(websocket.TextMessage, []byte(r.Header.Get("Cookie")+"|"+r.Header.Get("Origin")+"|"+r.Header.Get("Authorization")))
+			conn.ReadMessage()
+		})
+		server := httptest.NewServer(handshakeHeaders)
+		defer server.Close()
+		serverURL, err := url.Parse(server.URL)
+		if err != nil {
+			t.Fatalf("Failed to parse server URL: %v", err)
+		}
+
+		proxy, err := NewProxy(&Options{
+			Addr:        ":29101",
+			SslInsecure: true,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create proxy: %v", err)
+		}
+		go proxy.Start()
+		defer proxy.Close()
+		time.Sleep(time.Millisecond * 100)
+
+		proxyURL, _ := url.Parse("http://127.0.0.1:29101")
+		dialer := &websocket.Dialer{
+			Proxy:            http.ProxyURL(proxyURL),
+			HandshakeTimeout: time.Second * 5,
+			Subprotocols:     []string{"other", "chat"},
+		}
+
+		header := http.Header{}
+		header.Set("Cookie", "a=b")
+		header.Set("Origin", "http://example.test")
+		header.Set("Authorization", "Bearer token")
+		conn, resp, err := dialer.Dial("ws://"+serverURL.Host+"/", header)
+		if err != nil {
+			t.Fatalf("Failed to dial via proxy: %v, response: %v", err, resp)
+		}
+		defer conn.Close()
+
+		_, receivedMsg, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("Failed to read message: %v", err)
+		}
+		if want := "a=b|http://example.test|Bearer token"; string(receivedMsg) != want {
+			t.Errorf("Expected server to see %q, got %q", want, string(receivedMsg))
+		}
+		if conn.Subprotocol() != "chat" {
+			t.Errorf("Expected subprotocol %q, got %q", "chat", conn.Subprotocol())
+		}
+	})
 }
 
 // TestWebSocketWSSProxy 测试 WSS 代理基本功能
@@ -344,6 +407,72 @@ func TestWebSocketWSSProxy(t *testing.T) {
 
 		// 等待连接关闭
 		time.Sleep(time.Millisecond * 100)
+	})
+
+	t.Run("should forward the subprotocol and request headers to the WSS server", func(t *testing.T) {
+		upgrader := websocket.Upgrader{
+			Subprotocols: []string{"chat"},
+			CheckOrigin: func(r *http.Request) bool {
+				return true
+			},
+		}
+		handshakeHeaders := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			conn.WriteMessage(websocket.TextMessage, []byte(r.Header.Get("Cookie")+"|"+r.Header.Get("Origin")+"|"+r.Header.Get("Authorization")))
+			conn.ReadMessage()
+		})
+		server := httptest.NewTLSServer(handshakeHeaders)
+		defer server.Close()
+		serverURL, err := url.Parse(server.URL)
+		if err != nil {
+			t.Fatalf("Failed to parse server URL: %v", err)
+		}
+
+		proxy, err := NewProxy(&Options{
+			Addr:        ":29102",
+			SslInsecure: true,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create proxy: %v", err)
+		}
+		go proxy.Start()
+		defer proxy.Close()
+		time.Sleep(time.Millisecond * 100)
+
+		proxyURL, _ := url.Parse("http://127.0.0.1:29102")
+		dialer := &websocket.Dialer{
+			Proxy:            http.ProxyURL(proxyURL),
+			HandshakeTimeout: time.Second * 5,
+			Subprotocols:     []string{"other", "chat"},
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+			},
+		}
+
+		header := http.Header{}
+		header.Set("Cookie", "a=b")
+		header.Set("Origin", "http://example.test")
+		header.Set("Authorization", "Bearer token")
+		conn, resp, err := dialer.Dial("wss://"+serverURL.Host+"/", header)
+		if err != nil {
+			t.Fatalf("Failed to dial via proxy: %v, response: %v", err, resp)
+		}
+		defer conn.Close()
+
+		_, receivedMsg, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("Failed to read message: %v", err)
+		}
+		if want := "a=b|http://example.test|Bearer token"; string(receivedMsg) != want {
+			t.Errorf("Expected server to see %q, got %q", want, string(receivedMsg))
+		}
+		if conn.Subprotocol() != "chat" {
+			t.Errorf("Expected subprotocol %q, got %q", "chat", conn.Subprotocol())
+		}
 	})
 }
 
