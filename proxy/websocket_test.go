@@ -345,6 +345,51 @@ func TestWebSocketWSSProxy(t *testing.T) {
 		// 等待连接关闭
 		time.Sleep(time.Millisecond * 100)
 	})
+
+	t.Run("should proxy WSS handshake when Connection lists several tokens", func(t *testing.T) {
+		wssServer := testTLSWebSocketServer(t, testEchoWebSocketHandler(t))
+		defer wssServer.Close()
+
+		proxy, err := NewProxy(&Options{
+			Addr:        ":29100",
+			SslInsecure: true,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create proxy: %v", err)
+		}
+		go proxy.Start()
+		defer proxy.Close()
+		time.Sleep(time.Millisecond * 100)
+
+		proxyURL, _ := url.Parse("http://127.0.0.1:29100")
+		client := &http.Client{
+			Timeout: time.Second * 5,
+			Transport: &http.Transport{
+				Proxy:           http.ProxyURL(proxyURL),
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			},
+		}
+
+		for _, connection := range []string{"Upgrade", "keep-alive, Upgrade", "keep-alive,upgrade"} {
+			req, err := http.NewRequest("GET", "https://"+wssServer.Addr()+"/ws", nil)
+			if err != nil {
+				t.Fatalf("Failed to create request: %v", err)
+			}
+			req.Header.Set("Connection", connection)
+			req.Header.Set("Upgrade", "websocket")
+			req.Header.Set("Sec-WebSocket-Version", "13")
+			req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("Connection %q: failed to send handshake via proxy: %v", connection, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("Connection %q: expected status %d, got %d", connection, http.StatusSwitchingProtocols, resp.StatusCode)
+			}
+		}
+	})
 }
 
 // TestWebSocketUpstreamProxy 测试通过 upstream proxy 的 WebSocket 代理功能
